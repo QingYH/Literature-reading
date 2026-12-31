@@ -1019,7 +1019,7 @@ mark{background:#fff3b0;color:#8a6d00;padding:0 2px;border-radius:3px}
     function updatePdfCountDom(id, count){
         var el = document.querySelector('[data-pdf-count-id="' + id + '"]');
         if(!el) return;
-        el.innerHTML = '<i class="fas fa-download"></i> 下载/阅读 ' + count + ' 次';
+        el.innerHTML = '<i class="fas fa-download"></i> ' + count + ' 次';
         el.classList.remove('pulse');
         // 触发一次动画
         void el.offsetWidth;
