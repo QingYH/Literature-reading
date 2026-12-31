@@ -813,7 +813,7 @@ mark{background:#fff3b0;color:#8a6d00;padding:0 2px;border-radius:3px}
             if(isAdminUser()){
                 var pdfCount = Number(item.pdfDownloadCount) || 0;
                 countBadge = '<span class="pdf-count-badge" data-pdf-count-id="' + item.id + '" title="成功打开或下载 PDF 的累计次数（实时更新）">'
-                    + '<i class="fas fa-download"></i> 下载/阅读 ' + pdfCount + ' 次</span>';
+                    + '<i class="fas fa-download"></i> ' + pdfCount + ' 次</span>';
             }
 
             // ★ 生成来源链接（PDF 入口改为卡片上的隐蔽热点，不在此行显示）
