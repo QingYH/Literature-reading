@@ -397,8 +397,8 @@ mark{background:#fff3b0;color:#8a6d00;padding:0 2px;border-radius:3px}
     var SUPABASE_URL = 'https://egujxwbjondlygavghve.supabase.co';
     var SUPABASE_ANON_KEY = 'sb_publishable_gQeNOMayZCqaQAxijWFOJQ_MeJdBSJz';
 
-    // ★ 所有 PDF 下载统一密码（内部人员知晓，可在此处修改）
-    var PDF_DOWNLOAD_PASSWORD = '2026literature';
+    // PDF 下载统一密码不再写在前端：从 app_users 表的该系统配置行读取
+    var PDF_PASSWORD_CONFIG_USERNAME = 'pdf_download';
 
     var supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
@@ -415,6 +415,8 @@ mark{background:#fff3b0;color:#8a6d00;padding:0 2px;border-radius:3px}
     var serverReady = false;
     var pdfPwdTargetUrl = null;
     var pdfPwdTargetId = null;
+    var pdfPasswordCache = '';
+    var pdfPasswordLoaded = false;
 
     // 管理员输入统一 PDF 密码后，才在当前会话显示每篇文献下载次数
     var pdfStatsVisible = false;
@@ -525,6 +527,12 @@ mark{background:#fff3b0;color:#8a6d00;padding:0 2px;border-radius:3px}
 
             users = {};
             (usersRes.data || []).forEach(function(u){
+                // PDF 密码配置行不作为普通登录用户放入 users 映射
+                if(u.username === PDF_PASSWORD_CONFIG_USERNAME){
+                    pdfPasswordCache = u.password || '';
+                    pdfPasswordLoaded = true;
+                    return;
+                }
                 users[u.username] = {
                     password: u.password,
                     role: u.role,
@@ -636,6 +644,24 @@ mark{background:#fff3b0;color:#8a6d00;padding:0 2px;border-radius:3px}
         }).eq('username', username);
         if (result.error) throw result.error;
         return result;
+    }
+
+    // 从 app_users 的系统配置行读取 PDF 下载统一密码；强制刷新时用于获取最新修改
+    async function fetchPdfDownloadPassword(forceRefresh){
+        if(!forceRefresh && pdfPasswordLoaded) return pdfPasswordCache;
+        try{
+            var res = await supabase.from('app_users')
+                .select('password')
+                .eq('username', PDF_PASSWORD_CONFIG_USERNAME)
+                .maybeSingle();
+            if(res.error) throw res.error;
+            pdfPasswordCache = (res.data && res.data.password) || '';
+        }catch(e){
+            console.error('读取 PDF 下载密码失败:', e);
+            if(!pdfPasswordLoaded) pdfPasswordCache = '';
+        }
+        pdfPasswordLoaded = true;
+        return pdfPasswordCache;
     }
 
     // ============================================================
@@ -1070,7 +1096,10 @@ mark{background:#fff3b0;color:#8a6d00;padding:0 2px;border-radius:3px}
         pdfPwdTargetUrl = item.pdfUrl;
         $('pdfPwdInput').value = '';
         $('pdfPwdHint').textContent = '';
+        $('pdfPwdHint').style.color = '';
         $('pdfPwdOverlay').classList.remove('hidden');
+        // 提前读取数据库中的统一密码，提交时仍会强制刷新一次
+        fetchPdfDownloadPassword(false);
         setTimeout(function(){ $('pdfPwdInput').focus(); }, 100);
     }
     function closePdfPwdDialog(){
@@ -1078,33 +1107,50 @@ mark{background:#fff3b0;color:#8a6d00;padding:0 2px;border-radius:3px}
         pdfPwdTargetUrl = null;
         $('pdfPwdOverlay').classList.add('hidden');
     }
-    function submitPdfPwd(){
+    async function submitPdfPwd(){
         var pwd = $('pdfPwdInput').value.trim();
         if(!pdfPwdTargetUrl){ closePdfPwdDialog(); return; }
-        if(pwd !== PDF_DOWNLOAD_PASSWORD){
-            $('pdfPwdHint').textContent = '密码不正确，请重试';
+
+        var okBtn = $('pdfPwdOkBtn');
+        okBtn.disabled = true;
+        try{
+            var expectedPwd = await fetchPdfDownloadPassword(true);
+            if(!expectedPwd){
+                $('pdfPwdHint').textContent = 'PDF 下载密码未配置或暂时无法读取，请联系管理员';
+                $('pdfPwdHint').style.color = '#b33e3e';
+                return;
+            }
+            if(pwd !== expectedPwd){
+                $('pdfPwdHint').textContent = '密码不正确，请重试';
+                $('pdfPwdHint').style.color = '#b33e3e';
+                return;
+            }
+
+            var id = pdfPwdTargetId;
+            var url = pdfPwdTargetUrl;
+            closePdfPwdDialog();
+
+            // 记录本次下载；计数失败不阻断 PDF 打开
+            if(id) recordPdfDownload(id);
+
+            // 仅管理员在输入密码后显示每篇文献的下载次数并开启实时同步
+            if(currentUser && currentUser.role === 'admin'){
+                pdfStatsVisible = true;
+                startPdfCountLive();
+                renderList();
+                toast('验证通过，已显示各文献下载次数');
+            }else{
+                toast('验证通过，正在打开 PDF');
+            }
+
+            var win = window.open(url, '_blank', 'noopener');
+            if(win){ win.opener = null; }
+        }catch(e){
+            $('pdfPwdHint').textContent = '密码校验失败：' + (e && e.message ? e.message : '网络异常');
             $('pdfPwdHint').style.color = '#b33e3e';
-            return;
+        }finally{
+            okBtn.disabled = false;
         }
-        var id = pdfPwdTargetId;
-        var url = pdfPwdTargetUrl;
-        closePdfPwdDialog();
-
-        // 记录本次下载；计数失败不阻断 PDF 打开
-        if(id) recordPdfDownload(id);
-
-        // 仅管理员在输入密码后显示每篇文献的下载次数并开启实时同步
-        if(currentUser && currentUser.role === 'admin'){
-            pdfStatsVisible = true;
-            startPdfCountLive();
-            renderList();
-            toast('验证通过，已显示各文献下载次数');
-        }else{
-            toast('验证通过，正在打开 PDF');
-        }
-
-        var win = window.open(url, '_blank', 'noopener');
-        if(win){ win.opener = null; }
     }
 
     $('pdfPwdCancelBtn').addEventListener('click', closePdfPwdDialog);
@@ -1191,6 +1237,10 @@ mark{background:#fff3b0;color:#8a6d00;padding:0 2px;border-radius:3px}
             var res = await supabase.from('app_users').select('*').eq('username', u).single();
             if(res.error || !res.data){ toast('账号或密码错误'); return; }
             var user = res.data;
+            if(u === PDF_PASSWORD_CONFIG_USERNAME){
+                toast('该账号仅用于 PDF 下载密码配置，不能登录');
+                return;
+            }
             if(user.password !== p){ toast('账号或密码错误'); return; }
 
             currentUser = { username: u, role: user.role, name: user.name };
